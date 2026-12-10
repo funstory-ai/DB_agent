@@ -20,7 +20,7 @@
 - **主键 / 唯一键**：待补充
 - **常用过滤**：待补充（软删、测试账号、有效状态等）
 - **关联建议**：待补充（与哪些表 join、用什么键）
-- **勿想当然**：待补充（易误用字段、同名异义等）
+- **勿想当然**（2026-12-08 实测，T158）：**列名与内容错位**——`is_new_user_today` 里存的是界面语言（`zh-CN/en/ru/zh-TW`），`interface_language` 里存的是新用户标记（只有 `'1'`），`target_language` 正常。判新装要写 `event_name='init_page_daily' AND interface_language='1'`；按 `is_new_user_today='1'` 过滤会永远 0 行。详见 `docs/pitfalls.md` P052。
 
 <!-- AUTO:SCHEMA:START -->
 ## 字段结构（自动同步，勿手改本段）

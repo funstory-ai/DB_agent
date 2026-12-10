@@ -35,7 +35,7 @@
 
 ## 查数选表捷径
 
-- **活跃/翻译行为**：`user_behaviour`（必限时、不对时间套函数）；账号并表用 **deviceinfo + `ex_int_arg1` 双路径（P016）**；或日汇总 `user_translate_*`（注意类型）
+- **活跃/翻译行为**：`user_behaviour`（必限时、不对时间套函数）；账号并表用 **deviceinfo + `ex_int_arg1` 双路径（P016）**；或日汇总 `user_translate_*`（注意类型）。**★新任务统一 13 翻译事件口径（见 [`../norms/active_metrics.md`](../norms/active_metrics.md)）**；账号级近 N 天活跃天数用 `imm_user_active_day`（13 事件并集，北京日），**勿复用 `user_translate_day`**（8 事件/UTC/单路径）
 - **网站 PV / UV、campaign 流量与来源**：先读 [`../norms/web_events.md`](../norms/web_events.md)；从 `user_behaviour` 的网页事件选取，勿用插件设备/账号覆盖全站访客。其它 schema 的派生表仍须范围授权与只读核验
 - **按语言拆分**：设备母语用 `imm_device_native_language`（target 优先 + interface fallback；上游 `imm_user_target_lan_stats`）。账号级：userid 下按语言 **SUM(cnt)**，取最大者为母语（P020）
 - **付费/会员/试用**：`imt_subscriptiongoodsorder`（`amountpaid` 口径）；**不要用** `dwd_order_clean` / `dws_order_user_firsts`（P012 过程表）
@@ -45,11 +45,12 @@
 - **Google Workspace 按日看板**：读 `imm_workspace_daily_kpi` / `imm_workspace_daily_dim`（**勿**挂 90d 直查 `user_behaviour`，P022；ETL 见 task5）
 - **付费墙按日看板**：读 `imm_paywall_daily_kpi` / `imm_paywall_daily_wide_*`（**勿用** `ads_ab_paywall_*`、~~`imm_paywall_daily_dim`~~；ETL 见 task6）
 - **按天累计类看板选型**：先实测直查耗时；慢则日汇总中间表 + 北京日增量 TASK（样板：`imm_user_target_lan_stats` / Workspace 日表，P022）
+- **运营查单用户标签**：`imm_user_tag_wide`（一行一 userid、15 标签，当前快照）；新装/激活按环境看真实率：`imm_newuser_activation_by_env_day`（T151/T153，低激活集成环境单列，勿只看全端）
 - **供应商网关逐请求对账（UCloud/AstraFlow vs 我方账本）**：必须经 `routing_ledger` 桥接 —— `网关.request_id = RL.upstreamrequestid → RL.routeattemptid = token_used_aw.routeattemptid`；**表名 `routing` 不含 "route" 子串，`LIKE '%route%'` 搜不到**；对比前必须逐条 JOIN 或剔除 `finish_reason=length` 上限幽灵行（P049）。`routing_ledger` 仅覆盖 2026-10-29 起，历史月份不可套用。
 
 ## 维护
 
-- 结构同步：`python scripts/sync_table_catalog.py`（仅 immdata）。**2026-11-20 已跑过一次**，按库内 86 张表（83 BASE + 3 VIEW）重建 INDEX。历史上的「80 vs 111」不是权限问题：11-09 库里确实只有 80 张，11-17 新建 6 张 Google Ads 表后变成 86；INDEX 旧版是从 11-09 起没刷新的快照，多留了 46 张已删表、又漏了 20 张现存表。
+- 结构同步：`python scripts/sync_table_catalog.py`（仅 immdata）。**2026-11-20 跑过一次**（86 张），**2026-12-10 手工补录 3 张新表达 89 张**（86 BASE + 3 VIEW）：`imm_newuser_activation_by_env_day`（T153）、`imm_user_active_day` / `imm_user_tag_wide`（T162）；未重跑脚本以免丢手工注释。历史上的「80 vs 111」不是权限问题：11-09 库里确实只有 80 张，11-17 新建 6 张 Google Ads 表后变成 86；INDEX 旧版是从 11-09 起没刷新的快照，多留了 46 张已删表、又漏了 20 张现存表。
   - ⚠️ 两个同步坑：① 脚本**只保留 `<!-- AUTO:SCHEMA -->` 段之外**的手工内容，写在自动段内的列注释会被冲掉（故字段速记一律放段外）；② 它按库内 `table_comment` 写注释，`routing_ledger` 等库内注释为空，INDEX 里的说明是手工补的，重跑会丢，需重补。
   - 46 张已下线表的孤儿单表文档已于 2026-11-20 删除（另有 `imm_paywall_daily_dim`，8-27 已废弃）。现在 `docs/tables/immdata/` 与库、INDEX 严格一一对应（86 = 86 = 86）。脚本本身不会自动删孤儿文档，将来若有表下线需手工清理。
 - 索引：[`INDEX.md`](INDEX.md)

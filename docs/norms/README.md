@@ -25,6 +25,7 @@
 | **已交付的格子（P044）** | 同一个数字必须来自同一次查询。重跑变了先对差异。见 pitfalls P044 |
 | 选表 | `docs/tables/OVERVIEW.md` |
 | 埋点/墙/实验对不上 | [extension.md](extension.md)：先 `git pull` `F:\extension` 再查插件 |
+| **★活跃指标统一口径（13 翻译事件）** | [active_metrics.md](active_metrics.md)（新任务凡 DAU/WAU/MAU/留存/活跃天数一律 13 事件并集；老报表保留老口径不回填；跨表事件名覆盖差异） |
 | **主要翻译业务事件/合成口径** | [translate_biz.md](translate_biz.md)（网页/PDF/电子书/悬浮/划词…；跨 query/dashboard 复用） |
 | **网站访问 / PV、UV / campaign / UTM / referrer** | [web_events.md](web_events.md)（网页事件字段、匿名访客、来源归因、WebApp 与 Onboarding；跨大类复用，非新任务大类） |
 | 留档清零 + **定稿收尾（过程补丁并入后删除）** | `docs/tasks/README.md`、`.cursor/rules/archive-cleanup` |

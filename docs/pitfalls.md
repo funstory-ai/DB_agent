@@ -122,9 +122,12 @@
     - 或 `subscriptiongoodssnap` 里 `SubscriptionType` 以 `onetime` 开头（`onetime_3day` / `onetime_7day` / `onetime_yearly`）
     - 识别：`CAST(subscriptiongoodssnap AS STRING) LIKE '%"SubscriptionType":"onetime%'`
   - **试用** = `finished` 且 `COALESCE(amountpaid,0)=0`，并且**不是**兑换码。常见 `ordertype` 为 `trial` / `iospay_trial` / `googleplay_trial`，`trialperioddays=3`。
+  - **★试用期 = 3 天（2026-12-09 T162 第四轮确认）**：真实试用天数在 `subscriptiongoodssnap` JSON 的 `TrialPeriodDays` 字段（实测 371,371 单=3 天，仅 1 单=1、1 单=7、4 单空）。snap 里 `GoodsName="年费7折（试用3天）(使用中)"`、`EnableTrial=true` 直接印证。
+  - **★`subscriptionday` 在 trial 单上不可信**：trial 单的 `subscriptionday` 记录的是「试用转正后的订阅时长」（365 天=年付、730 天=两年付），**不是试用天数**。凡要判断「是否仍在试用期」，必须用 snap 的 `TrialPeriodDays`（`createtime + TrialPeriodDays >= now()`），**禁止用 `subscriptionday`**（否则会把 29 万「试用 3 天已过期」的用户误判成试用中）。
   - 兑换码金额为空，不是试用，也不是「0 元单」。0 元且不是兑换码的，才是试用。
   - 不要只用 `ordertype LIKE '%trial%'` 定试用；也不要只用 `amountpaid>0` 定付费（会把淘宝兑换码漏掉）。
   - 默认不必再问「兑换码算不算付费」。用户另定排除时才排除。
+  - **兑换码（含 onetime 卡）都是付费，勿当免费卡（2026-12-09 T162 纠错）**：`onetime_3day`/`onetime_7day`/`onetime_14day`/`onetime_max_7day` 是**淘宝购买的付费卡**，只是订单表 `amountpaid` 被**误标成 0**。证据：`subscriptiongoodssnap` 里 `GoodsName="3天会员(淘宝，使用中)"`、`Amount=15.0`（15 元人民币）、`PriceID=price_1P8iR3...`。因此**不能**用 `amountpaid>0` 或 `subscriptiontype LIKE 'onetime%'` 把它们当「免费/0 元」，累计实付月数、付费判定都应算入。唯一能确认为「免费赠卡/试用」的是 `ordertype` 含 `trial` 且 `amountpaid=0` 且非 code 的订单。
 
 ### P014 — 极高翻译次数常与「单设备多账户」重合（已核查）
 - 发现日期：2026-08-12；核查：2026-08-12
@@ -794,3 +797,127 @@ WHERE rl.providername = 'UCloud'
   3. `finish_reason` **只存在于对方网关日志**：星图/月度账单是小时桶聚合无此列；`token_used_aw` 无此列；`routing_ledger` 的 `outcome`/`errorkind` 是路由执行结果，不是模型结束原因。
 - 已作废结论（别再据此自查或找 UCloud 核账）：「供应商多计 luna 输出」（T081/T082 早期）、「我方 output 少记 22.9%，要查 imt-api 落库」。
 - 关联：P049、P043、T082；交付 `output/ucloud_diff_coverage_breakdown.xlsx`。8 月异常形态不同（全月连续约 3 倍、非离散幽灵行），见 `output/ucloud_aug_backcheck_202608.xlsx`。
+
+---
+
+### P051 — `REPLACE INTO … ON (键)` 键列含 NULL 时旧行不被覆盖 → 同键双写、汇总翻倍
+- 发现日期：2026-11-25（T148/T149）
+- 涉及：`immdata.imm_event_device_count_by_utf8_day`、`imm_event_device_count_by_utf8_day_M`；一切 `REPLACE INTO … ON (…)` 且 ON 键列可为 NULL 的写仓 TASK / 回填
+- 现象：
+  - ON 键某列值为 NULL 时，新行没有覆盖同键旧行，而是**并存成第二行**；同一键可被写 2～6 行。按 `SUM(device_count)` 汇总就翻倍/多倍。
+  - **与 P027 区分**：P027 是「只 INSERT 不 REPLACE / DELETE+INSERT 二次执行」造成的叠层；本坑是 REPLACE 本身在 NULL 键上失效。两者都表现为同 grain 多行。
+- 举例（只读实测）：
+  - `uninstall` 的 `os_name`/`platform_type` 全为 NULL：11-16 `Chrome` 同键两行值均 `5,079 / 5,124`，写入时间 11-16 17:00 与 11-25 04:41 → device 恰好 **2×**；11-24 因回填 + `EXECUTE TASK` 写 3 行、恰好 **3×**；未回填的 11-01~15 全为 1 行、日均 ~7,426。
+  - 历史也中招：`2025-04-23` 同键最多 **6** 行；`imm_event_device_count_by_utf8_day_M` 的 9,134 个重复键全在 `2026-03-09`（最多 4 行）。
+- 占比：
+  - 主表 20,425,668 键中 **452,313 重复（2.21%）**；重复 100% 落在含 NULL 的键（`browser_name IS NULL` 451,436），非 NULL 键 1,954,792 个重复 **0**。
+  - 11-16~24 回填子集 88.1% 键重复；`uninstall` 9 天含重复 139,429 vs 去重 65,985（虚高 73,444 / **+111.3%**）。
+  - 全表 device 虚高 2,444,122（0.04%）——**总量占比小不代表安全**：按事件/单日切片可以整格翻倍。
+- 根因：**已证实**的是「重复只发生在含 NULL 的键上，非 NULL 键零重复」。至于 Databend `ON` 内部为何把 NULL 判为不等价（故不覆盖），仓内证据只能到这一步，**属未证实推测**，不要写成引擎定论（P043）。
+- 正确做法 / 规避（**强制**）：
+  1. **写仓前后都要查同 grain 重复**：`COUNT(*) vs COUNT(DISTINCT 主键列)`；`MAX(n)>1` 即异常。看板/总表验收加 `SUM` 与 kpi 的 ratio（P027），不要只看 diff 绝对值。
+  2. **回填前处理 NULL 键**：把 ON 键里的可空列归一化（`COALESCE(col, '__NULL_SENTINEL__')` 后写入，或让该列不可空），**保证 ON 键没有 NULL**。未改造前，每次回填都会双写。
+  3. **清理只删有更新同键行的旧行**，每键保留 `MAX(update_time)` 一行：`WHERE EXISTS (同键 COALESCE 哨兵比较 AND b.update_time > a.update_time)`。先查「同键同 `update_time` 组数＝0」与「哨兵值碰撞＝0」，否则保留行不唯一。非 NULL 键绝对不要碰。
+  4. **保护已交付格子**：清理后须核对该事件/日合计与交付值逐项相等（P044）；11-17 视频 `unknown/unknown/Chrome` device=1 是唯一行，不能被删。
+  5. 本仓只读：清理 SQL 只写 `sql/reports/` 交付由用户执行，AI 不代跑。
+- 定稿清理 SQL：`sql/reports/anomaly_replace_null_key_cleanup_20261125.sql`（§0 预检 / §1 主表 / §2 `_M` 表 / §3 验收）；2026-11-25 21:00 用户执行后 AI 独立只读复核：主表 20,975,426→20,425,668 行、重复键 452,313→**0**；`_M` 表 2,723,254→2,701,888 行、重复键 9,134→**0**；卸载回到 2×/3× 前的去重值，看板 8 事件合计逐项不变。TASK 根治（ON 键 COALESCE 改造）用户暂不出，待下次回填前再决定。
+- 关联：T148、T149；P027（叠层区分）、P028/P035/P036（TASK 写法）、P043（猜测标注）、P044（已交付数字保护）。
+
+### P052 — `imm_activate_by_utf8_day_and_geo` 列名与内容错位（语言列/新用户标记互相串位）
+- 发现日期：2026-12-08（T158 追加）
+- 涉及：`immdata.imm_activate_by_utf8_day_and_geo`（约 7,446 万行）；一切按列名取「新用户标记」或「界面语言」的查询
+- 现象（只读实测，2026-11-01 单日 GROUP BY）：
+  - `is_new_user_today` 取值为 `zh-CN / en / ru / zh-TW / es / ko` —— 实际是**界面语言**；
+  - `interface_language` 取值只有一个 `'1'` —— 实际是**新用户标记**；
+  - `target_language` 正常（目标语言）。
+  - 即三列相对文档顺序发生串位（该表 AUTO 段所有字段序号都写成 `1`，同步脚本本身有问题）。
+- 后果：写 `is_new_user_today='1'` 永远 0 行（不是没数据，是取错列），容易被误判成"该地区无新装"。
+- 正确做法（强制）：
+  1. 该表判新装写 `event_name='init_page_daily' AND interface_language='1'`；
+  2. 取界面语言写 `"is_new_user_today"`（带引号），不要按列名语义直读；
+  3. 用该表前先跑一次 `SELECT <col>, COUNT(*) … GROUP BY 1` 确认取值域，勿凭列名假设。
+- 关联：T158；P043（未证实不臆断，先实测取值域）、`docs/tables/immdata/imm_activate_by_utf8_day_and_geo.md`。
+
+### P053 — 官网页事件的 `is_new_user_today` / `install_day` 是按天重置的「当日」标记，不是历史首访
+- 发现日期：2026-12-09（T161 追加）
+- 涉及：`immdata.user_behaviour` 中 `official_page_view` 等网页事件的 `is_new_user_today`、`install_day`
+- 现象（只读抽样，2026-11 月 zh-TW 官网页，同一指纹 `ex_char_arg3` 逐日）：
+  - 同一指纹 11/21–11/27 每一天的 `is_new_user_today` 都是 `'1'`；
+  - `install_day` 随之每天变化（`2026-11-21`、`2026-11-22`…），并不固定在首次访问日。
+- 后果：用它判「新访客」会把同一批每日回访的人都算成新客；据此做的新老拆分全部失真（本任务第一版即错在此）。
+- 正确做法：
+  1. 网页新老必须用**历史首访**：对该指纹在足够长回溯窗内取 `MIN(to_date(date_add(hour,8,created_ts)))`，再与窗口首日比较；
+  2. 指纹口径下"新客"= 窗口首日及之后才首次出现在官网页的指纹；**不等于产品新用户**，也不等于账号新注册；
+  3. 不要用 `webdata.dim_web_user_first_seen` 之外的推测值替代，除非已核验其覆盖起点。
+- 关联：T161 追加节；`docs/norms/web_events.md` 第 4 节（网页 UV/身份覆盖）；P043。
+
+### P054 — `TODAY()` 是 UTC 日期，TASK 里算「北京昨日/近 N 天窗口」不能用它
+- 发现日期：2026-12-10（T162 次日检查）
+- 涉及：Databend `TODAY()`、`CURRENT_DATE` 与北京日的换算；`CREATE TASK` 里的 `params.ds`、滚动窗锚点
+- 现象：TASK 在北京 01:00（=UTC 前日 17:00）跑时，`TODAY()` 返回 UTC 当天日期。`DATEADD(DAY,-1,TODAY())` 得到的是「UTC 昨日」，比「北京昨日」**落后一天**。
+- 后果（T162 实测）：宽表 `ds` 标成 12-08（应为 12-09），且 `active_7d/30d` 窗口锚点 `p.ds` 跟着错位，漏掉最新一天活跃——当天 61.3 万人活跃里，「仅当天活跃、之前 30 天不活跃」的 16,113 人被误标 `active_days=0`。
+- 正确做法：北京日一律用 `CAST(DATEADD(hour,8,now()) AS DATE)`（`today_bj`），「北京昨日」=`DATEADD(DAY,-1, CAST(DATEADD(hour,8,now()) AS DATE))`；滚动 N 天窗口锚点用同一个 `today_bj`/`ds`，禁止混用 `TODAY()` 与 `now()+8h` 两套口径。
+- 关键：`TODAY()`/`CURRENT_DATE` 是**会话/服务器 UTC 日期**，不是北京日；凡跨天窗口、快照日、近 N 天活跃，都必须显式 +8h 再取日期。与 P029（看板禁止写死日期上界）同源，都是「时间锚点」类坑。
+- 关联：T162 第五轮；P029；`docs/norms/query.md` 北京日换算。
+
+### P055 — `MAX_BY(x, key)` 在 Databend 不存在，取「某键最大值对应行」用 `ARG_MAX(x, key)`
+- 发现日期：2026-12-10（T162 字段口径统一）
+- 涉及：Databend 聚合函数 `ARG_MAX` / `ARG_MIN`；`MAX_BY` 类写法
+- 现象：写 `MAX_BY(createtime + INTERVAL subscriptionday DAY, createtime)` 报 `no function matches the given name: 'max_by', do you mean 'max', 'max_if', 'max_merge', 'max_state'`。
+- 根因：`MAX_BY(x, key)` 是 DuckDB/Snowflake 语法；Databend 对应函数是 `ARG_MAX(x, key)`（返回 key 最大那一行对应的 x），`ARG_MIN` 同理。
+- 正确做法：`ARG_MAX(value, key)` / `ARG_MIN(value, key)`，实测可用。
+- 应用：取「最近一笔真付费单的到期日」`ARG_MAX(createtime + INTERVAL subscriptionday DAY, createtime)`，代替 `MAX(最晚到期)` 以对齐「当前订阅」锚点。
+- 关联：T162；与 P045（追踪数据禁写死）、P044（已交付格子同锚点）同源——都是「锚点要对齐」类问题。
+
+### P056 — 会员档位/渠道若标「当前」，必须判该单是否仍在生效期，否则已过期用户会顶着历史档位
+- 发现日期：2026-12-10（T162 第六/七轮）
+- 涉及：`member_tier` / `billing_period` / `current_channel` / `special_member` 与 `subscription_status` 的锚点一致性
+- 现象：4451132 显示 `member_tier=Pro` 同时 `subscription_status=已退款`、`days_since_expiry=435`、`新客`，自相矛盾。
+- 根因：档位/渠道从「最近一笔 finished 真付费单」(`cur`) 取值，但 `cur` 只 `ORDER BY createtime DESC` 取 rn=1，**不判断这笔单是否已到期**。用户 2025-09 买 3 天卡(pro) → 2026-11 退款年付，退款单不进 cur，cur 落到 2025-09 已过期的 3 天卡，于是「当前档位」顶着一年前的 Pro。
+- 正确做法：凡字段语义是「当前/生效」，其取值源必须加「仍生效」过滤（`到期日 >= 今天`），与 `subscription_status` 的「生效」分支用**同一锚点**（都取「最近一笔真付费单」，不要一个取最近、一个取最晚到期，两套锚点会打架）。
+- 关键：区分「当前视角」字段（member_tier/渠道/档位，需判生效）与「历史/累计视角」字段（history_paid_months/member_segment/days_since_expiry/history_channels/refund_cnt，无需判生效）。不要一刀切。
+- 关联：T162 第六/七轮；P044（同锚点）；P013（兑换码算付费）。
+
+### P057 — 订阅状态「已退款」不能只看最近一笔是否 refunded，必须先看是否仍有生效订阅
+- 发现日期：2026-12-10（T162 第七/八轮）
+- 涉及：`subscription_status` 的「生效 / 已退款 / 已过期」三分支判定顺序
+- 现象：35 个用户被标「已退款」，但他们其实「退款后（或退款前）还有一笔未到期的真付费订阅」，当前仍是会员。
+- 根因：`subscription_status` 用 `lo.orderstatus='refunded'`（最近一笔订单）判「已退款」，且该分支优先级高于「生效」。用户退款后又续买、或退款前已有长订阅，最近一笔是退款单 → 误标已退款。例：3138248 在 2026-01-14 买 Max 年付（到期 2027-01-14，生效中），2026-05-14 又买 Max 但当天退款；当前应「生效 Max」，却因最近订单是退款单被标「已退款」。
+- 正确做法：「生效」分支优先级最高——只要「当前生效订阅」存在（cur 非空）就是「生效」，覆盖任何退款；无生效订阅时才按「最近一笔是否 refunded → 已退款」「有过真付费 → 已过期」。
+- 关键：`subscription_status` 与 `member_tier/current_channel` 必须共享同一「当前生效」锚点（cur）；「已退款」是「无生效订阅」下的次级判定，不是独立状态。与 P056 同源，都是「当前 vs 历史」锚点错位。
+- 关联：T162 第七/八轮；P056；P044。
+
+### P058 — `NOT IN` 子查询含 NULL 会让主查询恒为空（全功能日活曾恒为 0）
+- 发现日期：2026-12-08（T157 回填时）
+- 涉及：一切 `x NOT IN (SELECT ...)` 剔黑名单 / 剔集成 / 剔 cohort 的写法，尤其 `device_id` 可空的 `user_behaviour`
+- 现象：T157 §1 全功能日活直查历史日（01-02 / 06-15 / 12-06）**恒为 0**。
+- 根因：`NOT IN` 子查询里混入 NULL（实测 2026-12-06 的 Rule A 子集 28,092 行中 **3,282 行 NULL device_id**），SQL 三值逻辑下 `x NOT IN (…, NULL, …)` 一律 UNKNOWN ⇒ 主查询每行被过滤。抽样阶段用 CTE/CASE 等价改写验证过剔 681 台，**没实跑原版 SQL** 所以漏掉。
+- 正确做法（强制）：
+  1. `NOT IN` 子查询一律加 `device_id IS NOT NULL`（或对应键非空）；
+  2. 上线前**实跑原版 SQL** 抽一日，不能只用等价改写验证（等价改写可能天然无 NULL）；
+  3. 优先 LEFT JOIN anti-join 或行内 CASE 写法，两种写法结果交叉验证；
+  4. 全功能 13 事件的 Rule A 剔除见 `docs/norms/active_metrics.md` §4/§5.1。
+- 修复后实测：12-06 全功能日活 1,169,958（不带 Rule A 1,170,666，剔 708 台）；LEFT JOIN anti-join 同值。
+- 关联：T157；P019（抽样要验原版 SQL）、`docs/norms/active_metrics.md`。
+
+### P059 — 活跃口径：新任务统一 13 翻译事件，老报表数字保留老口径
+- 发现日期：2026-12-10（用户定案）
+- 涉及：一切 DAU / WAU / MAU / 留存 / 活跃天数 / 活跃设备 / 活跃用户的查询与看板
+- 定案：此前日活/月活/留存以网页翻译（`translate_page`）为主；**今后新任务凡涉及活跃，一律以 13 个翻译事件并集为基础**（T025 14 业务剔侧栏，见 `docs/norms/active_metrics.md`），不再默认单事件。
+- 老报表数字：飞书已填列 / 核心月报 / datapack / 既有 Superset 图**保持老口径、不回填、不重算、不替换**（P044）。新口径只做新列 / 新任务 / 新图；用户明确点名「网页翻译日活」才用单事件。
+- 关键坑：
+  1. 13 事件在 `user_behaviour` / 日表只有 10 个原生名（PDF/电子书靠 `translate_page` 的 `page_type`），只有周表有 `translate_pdf`/`translate_pdf_pro`/`translate_ebook` 三个合成名（实测 2026-12-10）；
+  2. 跨事件必须 `COUNT(DISTINCT device_id)`，不可把各事件 device_count 相加；
+  3. 侧栏 `translateTextInSidePanel`、BabelDoc（账号级）不并入；
+  4. 活跃按设备、转化按 userid（P018），两套主体别混。
+- 关联：T157（样板 `sql/reports/dashboard_fullfunction_translate_metrics_20261208.sql`）、T166（历史 11 类事件核对，属老口径）；`docs/norms/active_metrics.md`、P043（新旧差异先标注不臆断）、P044（老格不动）。
+
+### P060 — `onboarding.immersivetranslate.com` 是插件安装后的引导页，不能当官网落地页/入口
+- 发现日期：2026-12-10（T161 落地页口径订正）
+- 现象（2026-11 月 zh-TW `official_page_view` 实测）：访问过 onboarding 域的 674,403 个指纹中，635,307（94.2%）带 `device_id`（插件已装），无 dev 的仅 39,069（5.8%）。
+- 后果：把 onboarding 当「落地页」会把已装插件用户的安装引导流量算成「新客入站」，严重稀释官网营销转化率（T161 上一版把 −8.36pp 稀释成 −3.76pp）。
+- 正确做法：
+  1. 分析官网落地页/入站时，**剔除 `site_host='onboarding.immersivetranslate.com'`**，单列为「安装后引导」；
+  2. `/translate /document /video /image /text /subtitle /pdf /word /ebook /record /babel-doc /webpage /topup /exchange /input` 属 WebApp 功能页（「用服务」），也要单列，不当营销落地；
+  3. 落地页 = 该指纹**历史上第一次**出现的那条 `official_page_view`（`arg_min(..., created_ts)`），不是窗口内最早；一人一个落地页，按指纹去重。
+- 关联：P053（`is_new_user_today` 是按天重置）、`docs/norms/web_events.md`；定稿 `sql/reports/query_tw_official_landing_first_hist_20261210.sql`。

@@ -1,0 +1,16 @@
+---
+description: 活跃指标统一口径（13 个翻译事件）——新任务凡 DAU/WAU/MAU/留存/活跃天数必读；老报表保留老口径
+globs: **/*
+alwaysApply: true
+---
+
+# 活跃口径：13 个翻译事件（用户 2026-12-10 定案）
+
+- **新任务默认**：凡涉及「活跃 / DAU / WAU / MAU / 留存 / 活跃天数 / 活跃设备 / 活跃用户」的新查询 / 新看板 / 新分析，一律以 **13 个翻译事件并集**为基础，不再默认用单 `translate_page`（网页翻译）。完整规范：`docs/norms/active_metrics.md`。
+- **13 事件** = T025 的 14 业务剔除侧栏 `translateTextInSidePanel`：`translate_page` / `translate_video_subtitle` / `selection_translate` / `translate_input` / `mouse_hover_translate` / `translate_image_client` / `translate_image` / `use_ai_subtitle` / `translate_manga` / `screenshot_area_translate` / `translate_pdf` / `translate_pdf_pro` / `translate_ebook`。BabelDoc 账号级不并入。
+- **跨表差异**：`user_behaviour` 与日表 `imm_event_device_count_by_utf8_day` 只有 10 个原生事件名（PDF/PDFPro/电子书靠 `translate_page` 的 `page_type` 覆盖）；只有周表 `imm_device_event_by_utf8_week` 有 3 个合成名。不要以为 behaviour 里能查到 `translate_pdf`。
+- **汇总方式**：`COUNT(DISTINCT device_id)` 跨事件去重，禁止把各事件 device_count 相加。主体 = 设备（插件口径）；转化仍按 userid（P018），两套不要混用。
+- **剔除**：`version <> '1.11.4'`、侧栏、Rule A 油猴集成；`NOT IN` 子查询必须 `device_id IS NOT NULL`（P058，否则日活恒 0）。
+- **老报表隔离（P044）**：已交付的飞书列 / 月报 / datapack / Superset 既有图的数字保持老口径（网页翻译），**不回填、不重算、不替换**。新口径只做新列 / 新任务 / 新图；只有用户明确点名「网页翻译日活 / translate_page 口径」才用单事件。
+- **不要问用户**：新需求涉及活跃时直接按 13 事件口径做（在结论里标注），只在用户显式要老口径或与已交付格子对账时才切回。
+- 样板 SQL：`sql/reports/dashboard_fullfunction_translate_metrics_20261208.sql`（T157）。

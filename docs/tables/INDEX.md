@@ -6,11 +6,13 @@
 ## 统计
 
 - Schema：immdata
-- 表/视图合计：86
+- 表/视图合计：89
+
+> **2026-12-10 手工补录 3 张**：`imm_newuser_activation_by_env_day`（T153）、`imm_user_active_day` / `imm_user_tag_wide`（T162）。均由用户自跑 ETL 建表，本仓只读未代跑；`scripts/sync_table_catalog.py` 上次同步是 11-20（86 张），本次未重跑（重跑会丢手工注释）。当前库内 89 张 = 86 BASE + 3 VIEW，INDEX 与库一致。
 
 ## 表清单
 
-### `immdata`（86）
+### `immdata`（89）
 
 | 表 | 类型 | 约行数 | 注释 | 文档 |
 |----|------|--------|------|------|
@@ -50,6 +52,7 @@
 | `imm_event_device_count_by_utf8_day` | BASE TABLE | 20311206 |  | [immdata/imm_event_device_count_by_utf8_day.md](immdata/imm_event_device_count_by_utf8_day.md) |
 | `imm_event_device_count_by_utf8_day_m` | BASE TABLE | 2701675 |  | [immdata/imm_event_device_count_by_utf8_day_m.md](immdata/imm_event_device_count_by_utf8_day_m.md) |
 | `imm_host_type_sha_new` | BASE TABLE | 12243 |  | [immdata/imm_host_type_sha_new.md](immdata/imm_host_type_sha_new.md) |
+| `imm_newuser_activation_by_env_day` | BASE TABLE | 2136 | 新装/激活按环境分桶日表（T153，隔离低激活集成环境） | [immdata/imm_newuser_activation_by_env_day.md](immdata/imm_newuser_activation_by_env_day.md) |
 | `imm_paywall_daily_kpi` | BASE TABLE | 197 |  | [immdata/imm_paywall_daily_kpi.md](immdata/imm_paywall_daily_kpi.md) |
 | `imm_paywall_daily_wide_hit` | BASE TABLE | 122576 |  | [immdata/imm_paywall_daily_wide_hit.md](immdata/imm_paywall_daily_wide_hit.md) |
 | `imm_paywall_daily_wide_paywall_rate` | BASE TABLE | 109614 |  | [immdata/imm_paywall_daily_wide_paywall_rate.md](immdata/imm_paywall_daily_wide_paywall_rate.md) |
@@ -66,6 +69,8 @@
 | `imm_translate_model_daily_perf` | BASE TABLE | 6784 |  | [immdata/imm_translate_model_daily_perf.md](immdata/imm_translate_model_daily_perf.md) |
 | `imm_translate_model_map` | BASE TABLE | 77 |  | [immdata/imm_translate_model_map.md](immdata/imm_translate_model_map.md) |
 | `imm_translate_page_device_count_by_utf8_day` | BASE TABLE | 204842 |  | [immdata/imm_translate_page_device_count_by_utf8_day.md](immdata/imm_translate_page_device_count_by_utf8_day.md) |
+| `imm_user_active_day` | BASE TABLE | 34271536 | 用户×北京日翻译活跃（13事件并集，T162，供标签宽表近N天活跃天数） | [immdata/imm_user_active_day.md](immdata/imm_user_active_day.md) |
+| `imm_user_tag_wide` | BASE TABLE | 7868056 | 用户标签宽表：一行一 userid、15 运营标签（T162） | [immdata/imm_user_tag_wide.md](immdata/imm_user_tag_wide.md) |
 | `imm_user_target_lan_stats` | BASE TABLE | 42460697 |  | [immdata/imm_user_target_lan_stats.md](immdata/imm_user_target_lan_stats.md) |
 | `imm_view_dau` | VIEW | - |  | [immdata/imm_view_dau.md](immdata/imm_view_dau.md) |
 | `imm_workspace_daily_dim` | BASE TABLE | 334 |  | [immdata/imm_workspace_daily_dim.md](immdata/imm_workspace_daily_dim.md) |

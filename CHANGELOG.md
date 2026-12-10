@@ -2,6 +2,32 @@
 
 > 本仓为沉浸式翻译插件的**只读查数仓库**（范围 `immdata`）。本文件记录阶段性发版内容，便于 clone 后了解每批新增了什么能力。
 
+## v2026.12.10 — 活跃口径统一 13 翻译事件 + 文档体系精简 + 近三周查数成果
+
+### ★核心口径变更：活跃统一 13 翻译事件
+新任务凡涉及活跃（DAU / WAU / MAU / 留存 / 活跃天数）统一以 **13 个翻译事件并集**为基础（T025 的 14 业务事件剔侧栏 `translateTextInSidePanel`），跨事件 `COUNT(DISTINCT device_id)` 不相加。**老报表数字保留老口径，不回填 / 不重算 / 不替换**。
+- 权威规范：`docs/norms/active_metrics.md` + `.cursor/rules/activity-caliber.mdc` + `AGENTS.md` 硬约束 + `translate_biz.md` / `norms/README.md` 互链。
+- 实测覆盖差异：`user_behaviour` 与日表只有原生活跃事件名（PDF / 电子书靠 `translate_page` 的 `page_type`），仅周表 `imm_device_event_by_utf8_week` 有 3 个合成名。样板 T157 `sql/reports/dashboard_fullfunction_translate_metrics_20261208.sql`。
+
+### 新增避坑
+- **P058**：`NOT IN` 子查询含 NULL 导致主查询恒空（T157 全功能日活曾恒 0）；须 `IS NOT NULL`，且上线前实跑原版 SQL。
+- **P059**：13 事件新口径 vs 老报表老口径隔离，不回填、不重算。
+- P051–P057（成员 / 试用 / 订阅「当前生效」锚点等）已入手册。
+
+### 新表补录（库内 89 = 86 BASE + 3 VIEW）
+`imm_newuser_activation_by_env_day`（T153）、`imm_user_active_day` / `imm_user_tag_wide`（T162）；INDEX / OVERVIEW / 单表文档同步（未重跑同步脚本，保留手工注释）。
+
+### 文档体系
+- `docs/tasks/README.md` 278→228 行：157 任务压缩为「编号 / 大类 / 状态 / 文档 / 一句话」，修 T074 / T075 断链、T097 错位、T017 占位。下一可用编号 **T168**。
+
+### 近三周查数 / 看板成果（11-20 ~ 12-10）
+- 看板：B 站同语言字幕剔除（T140–143）、分语言看板 MMR 人民币（T144）、全功能翻译指标 13 事件（T157）、新用户激活分环境（T153）、用户标签宽表（T162）。
+- 查询：双 11 繁体收入、家庭套餐到期转化、模型 token / 账单价 90 天、繁中累计安装激活注册、繁体激活归因拆解、web64679 token 扣减。
+- 核查：繁中付费 / 免费 MAU、直播助手平台、每日替换重复、MMR 未归因下跌、团队用量 1130 / 近期、视频翻译设备激增、GCP 账单、日本体验邀请名单。
+
+### 工程
+全程只读（未写库 / 未执行任何 DDL / DML）；T167 走完 `wf` 门禁至 audited，`wf_audit.py` EXIT=0（仅历史质量债）。
+
 ## v2026.11.18 — Stripe 直读能力 + 近 7 天查数成果
 
 ### 新增：Stripe 只读直读（外部数据源）
